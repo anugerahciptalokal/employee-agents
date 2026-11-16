@@ -1,0 +1,36 @@
+{
+  "name": "employee-agents-engine",
+  "version": "1.0.0",
+  "description": "Open-source self-hosted AI agent runtime engine for Employee Agents (AGPL-3.0)",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "workspaces": [
+    "packages/contracts",
+    "apps/engine"
+  ],
+  "scripts": {
+    "build:contracts": "npm --workspace=@employee-agents/contracts run build",
+    "engine:build": "npm run build:contracts && EDITION=oss node scripts/build-server.mjs --outfile=apps/engine/dist/engine.mjs",
+    "engine:start": "PORT=4100 node apps/engine/dist/engine.mjs",
+    "start": "node scripts/start-oss.mjs",
+    "dev": "node scripts/start-oss.mjs --rebuild",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openai/codex": "^0.169.0",
+    "better-sqlite3": "^12.11.1",
+    "nodemailer": "^10.6.0",
+    "pptxgenjs": "^4.0.1",
+    "qrcode": "^1.5.4",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^20.17.19",
+    "@types/nodemailer": "^8.0.2",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8",
+    "esbuild": "^0.25.0"
+  }
+}

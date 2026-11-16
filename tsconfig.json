@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "lib": [
+      "ESNext"
+    ],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": [
+        "packages/contracts/src/*"
+      ],
+      "@employee-agents/contracts/*": [
+        "packages/contracts/src/*"
+      ],
+      "@backend/*": [
+        "apps/engine/src/*"
+      ],
+      "@engine/*": [
+        "apps/engine/src/*"
+      ]
+    }
+  },
+  "include": [
+    "packages/contracts",
+    "apps/engine"
+  ]
+}
