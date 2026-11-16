@@ -1,0 +1,13 @@
+{
+  "name": "@employee-agents/engine",
+  "version": "1.0.0",
+  "description": "Open-source self-hosted AI agent runtime engine for Employee Agents",
+  "private": false,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./src/server/oss-entry.ts",
+  "scripts": {
+    "build": "EDITION=oss node ../../scripts/build-server.mjs --outfile=apps/engine/dist/engine.mjs",
+    "start": "PORT=4100 node ./dist/engine.mjs"
+  }
+}

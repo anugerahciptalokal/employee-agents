@@ -1,0 +1,48 @@
+services:
+  oss-postgres:
+    image: postgres:16-alpine
+    container_name: employee-agents-oss-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${OSS_PG_USER:-oss_admin}"
+      POSTGRES_PASSWORD: "${OSS_PG_PASSWORD:?Set OSS_PG_PASSWORD in .env}"
+      POSTGRES_DB: "${OSS_PG_DATABASE:-oss_user_admin}"
+    volumes:
+      - oss_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${OSS_PG_USER:-oss_admin} -d ${OSS_PG_DATABASE:-oss_user_admin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  engine:
+    build:
+      context: .
+      dockerfile: apps/engine/Dockerfile
+    container_name: employee-agents-engine
+    restart: unless-stopped
+    depends_on:
+      oss-postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-4100}:4100"
+    environment:
+      PORT: "4100"
+      HOST: "0.0.0.0"
+      NODE_ENV: "production"
+      EMPLOYEE_AGENTS_DATA_DIR: "/app/.data"
+      ENABLE_HEADLESS_BROWSER: "${ENABLE_HEADLESS_BROWSER:-1}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-https://employee-agents.com,https://www.employee-agents.com,https://app.employee-agents.com,http://localhost:3000,http://localhost:5173}"
+      EMPLOYEE_AGENTS_API_TOKEN: "${EMPLOYEE_AGENTS_API_TOKEN:-}"
+      OSS_ADMIN_DATABASE_URL: "${OSS_ADMIN_DATABASE_URL:-}"
+      OSS_PG_HOST: "${OSS_PG_HOST:-oss-postgres}"
+      OSS_PG_PORT: "${OSS_PG_PORT:-5432}"
+      OSS_PG_USER: "${OSS_PG_USER:-oss_admin}"
+      OSS_PG_PASSWORD: "${OSS_PG_PASSWORD:?Set OSS_PG_PASSWORD in .env}"
+      OSS_PG_DATABASE: "${OSS_PG_DATABASE:-oss_user_admin}"
+    volumes:
+      - engine_data:/app/.data
+
+volumes:
+  engine_data:
+  oss_postgres_data:
