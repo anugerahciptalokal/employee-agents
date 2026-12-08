@@ -296,4 +296,35 @@ export function checkRoleToolPolicy(params: {
   return roleToolPolicyResolver ? roleToolPolicyResolver(params) : { allowed: true };
 }
 
+export interface ExternalToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ExternalToolProvider {
+  listToolsForContext: (params: { workspaceRoot?: string; userId?: string }) => Promise<ExternalToolSpec[]>;
+  executeTool: (params: {
+    workspaceRoot?: string;
+    userId?: string;
+    toolName: string;
+    args: Record<string, unknown>;
+  }) => Promise<{ ok: boolean; result?: unknown; error?: string }>;
+}
+
+const GLOBAL_EXTERNAL_TOOL_PROVIDER_KEY = '__employeeAgentsExternalToolProvider';
+
+export function registerExternalToolProvider(provider: ExternalToolProvider | null): void {
+  (globalThis as Record<string, unknown>)[GLOBAL_EXTERNAL_TOOL_PROVIDER_KEY] = provider;
+}
+
+export function getExternalToolProvider(): ExternalToolProvider | null {
+  return (
+    ((globalThis as Record<string, unknown>)[GLOBAL_EXTERNAL_TOOL_PROVIDER_KEY] as
+      | ExternalToolProvider
+      | null
+      | undefined) ?? null
+  );
+}
+
 export type { WorkspaceRole };

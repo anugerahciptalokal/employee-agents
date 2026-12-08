@@ -118,6 +118,7 @@ export async function handleLibraryApiRequest(
         res.statusCode = 200;
         res.setHeader('Content-Type', file.mimeType);
         res.setHeader('Content-Length', String(file.buffer.length));
+        res.setHeader('Cache-Control', 'private, max-age=3600');
         res.end(file.buffer);
         return true;
       }

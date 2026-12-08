@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { OpenAIToolDefinition } from '../../core/agents/ai-gateway-client';
+import { getDataLayoutPaths } from '../../core/data-root';
 import type { IdeBridgeHub, IdeNodeInfo, IdeToolName } from '../ide-bridge';
 import type { SavedMediaAttachment } from './types';
 
@@ -411,14 +412,15 @@ export async function executeIdeBridgeTool(input: {
         '_'
       );
       const relDir = path.join('attachments', 'ide-screenshots');
-      const absDir = path.join(input.dataRoot, relDir);
+      const layout = getDataLayoutPaths(input.dataRoot);
+      const absDir = path.join(layout.attachmentsDir, 'ide-screenshots');
       fs.mkdirSync(absDir, { recursive: true });
       const buf = Buffer.from(shot.dataBase64, 'base64');
       const relativePath = path.join(relDir, safeName).replace(/\\/g, '/');
-      fs.writeFileSync(path.join(input.dataRoot, relativePath), buf);
+      fs.writeFileSync(path.join(absDir, safeName), buf);
       input.savedAttachments?.push({
         relativePath,
-        apiUrl: `/api/files/${encodeURIComponent(relativePath)}`,
+        apiUrl: `/api/attachments/file?path=${encodeURIComponent(relativePath)}`,
         fileName: safeName,
         mimeType: shot.mimeType || 'image/png',
         size: buf.length

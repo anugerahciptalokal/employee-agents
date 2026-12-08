@@ -56,6 +56,7 @@ export interface IdeBridgeOptions {
     payload: Record<string, unknown> & { type: string },
     workspaceId?: string
   ) => void;
+  onApprovalModeChange?: (workspaceId: string, approvalMode: IdeApprovalMode) => void;
 }
 
 export interface IdeBridgeAttachOptions {
@@ -69,10 +70,12 @@ export class IdeBridgeHub {
   private readonly pendingRpcs = new Map<string, PendingRpc>();
   private readonly pendingApprovals = new Map<string, PendingIdeApproval>();
   private readonly broadcastWorkspaceEvent?: IdeBridgeOptions['broadcastWorkspaceEvent'];
+  private readonly onApprovalModeChange?: IdeBridgeOptions['onApprovalModeChange'];
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options?: IdeBridgeOptions) {
     this.broadcastWorkspaceEvent = options?.broadcastWorkspaceEvent;
+    this.onApprovalModeChange = options?.onApprovalModeChange;
   }
 
   public attachToServer(server: http.Server, options?: IdeBridgeAttachOptions): void {
@@ -272,7 +275,28 @@ export class IdeBridgeHub {
           msg.approvalMode === 'plan' ||
           msg.approvalMode === 'full'
         ) {
-          node.approvalMode = msg.approvalMode;
+          const nextMode = msg.approvalMode;
+          node.approvalMode = nextMode;
+          const wsMap = this.nodesByWorkspace.get(workspaceId);
+          if (wsMap) {
+            for (const [siblingId, sibling] of wsMap.entries()) {
+              if (siblingId === deviceId) continue;
+              sibling.approvalMode = nextMode;
+              if (sibling.ws.readyState === 1) {
+                try {
+                  sibling.ws.send(
+                    JSON.stringify({
+                      type: 'ide:sync_approval_mode',
+                      approvalMode: nextMode
+                    })
+                  );
+                } catch {
+                  // Ignore transient socket send failures
+                }
+              }
+            }
+          }
+          this.onApprovalModeChange?.(workspaceId, nextMode);
           this.broadcastNodesUpdate(workspaceId);
         }
         return;
@@ -292,6 +316,30 @@ export class IdeBridgeHub {
         );
       }
     }
+  }
+
+  public syncApprovalMode(workspaceId: string, approvalMode: IdeApprovalMode): number {
+    const wsMap = this.nodesByWorkspace.get(workspaceId);
+    if (!wsMap || wsMap.size === 0) return 0;
+    let synced = 0;
+    for (const node of wsMap.values()) {
+      node.approvalMode = approvalMode;
+      if (node.ws.readyState === 1) {
+        try {
+          node.ws.send(
+            JSON.stringify({
+              type: 'ide:sync_approval_mode',
+              approvalMode
+            })
+          );
+          synced += 1;
+        } catch {
+          // Ignore transient socket send failures
+        }
+      }
+    }
+    this.broadcastNodesUpdate(workspaceId);
+    return synced;
   }
 
   public resolveApproval(approvalId: string, approved: boolean): boolean {

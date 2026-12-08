@@ -223,6 +223,28 @@ export class StandaloneServer {
     this.enableHeadlessBrowser =
       options.enableHeadlessBrowser ?? process.env.ENABLE_HEADLESS_BROWSER === '1';
     this.ideBridgeHub = new IdeBridgeHub({
+      onApprovalModeChange: (workspaceId, ideMode) => {
+        const webMode: 'ask' | 'full' = ideMode === 'full' ? 'full' : 'ask';
+        const activeRuntime =
+          workspaceId !== 'default'
+            ? this.extensions?.scopes
+                ?.listActiveWorkspaceRuntimes()
+                .find((rt) => rt.workspaceId === workspaceId)
+            : undefined;
+        const targetDb = activeRuntime?.db || this.database;
+        try {
+          targetDb?.setWorkspaceState('chat.approvalMode', webMode);
+        } catch {
+          // Ignore DB sync failure if workspace is not hydrated
+        }
+        this.workspaceWsHub.broadcastExtensionEvent(
+          {
+            type: 'preferences:approval_mode_updated',
+            data: { approvalMode: webMode, ideApprovalMode: ideMode }
+          },
+          workspaceId
+        );
+      },
       broadcastWorkspaceEvent: (payload, workspaceId) => {
         this.workspaceWsHub.broadcastExtensionEvent(payload, workspaceId);
         if (payload.type === 'tool:approval_request') {
@@ -1911,6 +1933,15 @@ export class StandaloneServer {
         }
         if (data?.approvalMode === 'ask' || data?.approvalMode === 'full') {
           db.setWorkspaceState('chat.approvalMode', data.approvalMode);
+          const wsId = this.tenantStorage.getStore()?.workspaceId || 'default';
+          this.ideBridgeHub.syncApprovalMode(wsId, data.approvalMode);
+          this.workspaceWsHub.broadcastExtensionEvent(
+            {
+              type: 'preferences:approval_mode_updated',
+              data: { approvalMode: data.approvalMode }
+            },
+            wsId
+          );
         }
         const sendOnEnter = db.getWorkspaceState('chat.sendOnEnter') === 'false' ? false : true;
         const approvalMode: 'ask' | 'full' =
@@ -1958,6 +1989,15 @@ export class StandaloneServer {
         const data = await this.readJsonBody(req);
         const approvalMode: 'ask' | 'full' = data?.approvalMode === 'full' ? 'full' : 'ask';
         db.setWorkspaceState(`agent.approvalMode.${targetAgentId}`, approvalMode);
+        const wsId = this.tenantStorage.getStore()?.workspaceId || 'default';
+        this.ideBridgeHub.syncApprovalMode(wsId, approvalMode);
+        this.workspaceWsHub.broadcastExtensionEvent(
+          {
+            type: 'preferences:approval_mode_updated',
+            data: { approvalMode, agentId: targetAgentId }
+          },
+          wsId
+        );
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ success: true, agentId: targetAgentId, approvalMode }));
       } catch (err: unknown) {
@@ -4357,7 +4397,7 @@ export class StandaloneServer {
         </div>
         <dl class="meta-grid">
           <div class="meta-item"><dt>Edition</dt><dd>Open Source</dd></div>
-          <div class="meta-item"><dt>License</dt><dd>AGPL-3.0</dd></div>
+          <div class="meta-item"><dt>License</dt><dd>MIT</dd></div>
           <div class="meta-item"><dt>Data</dt><dd>Local only</dd></div>
         </dl>
         <div class="meta-links">

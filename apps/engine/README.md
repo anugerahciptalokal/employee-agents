@@ -48,8 +48,8 @@ curl http://localhost:4100/api/meta
 
 ## License
 
-This repository is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](./LICENSE).
+This repository is licensed under the **MIT License** — see [LICENSE](./LICENSE).
 
-You are free to self-host, inspect, and modify the engine for personal or commercial use. If you modify the engine and offer it as a networked service/SaaS, AGPL-3.0 requires you to make your modified source code available under AGPL-3.0.
+You are free to self-host, inspect, modify, and use the engine for personal or commercial projects under the terms of the MIT License.
 
-For commercial licensing without AGPL-3.0 obligations or Enterprise multi-tenant deployments, contact us via [employee-agents.com](https://employee-agents.com).
+For managed cloud hosting or Enterprise multi-tenant deployments, visit [employee-agents.com](https://employee-agents.com).

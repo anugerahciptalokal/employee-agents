@@ -846,7 +846,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'financial',
         reasonCode: 'SAFETY_GUARDRAIL_FINANCIAL',
-        reason: `Safety Guardrail (Financial/Credit): "${text || selector}" may spend money, balance, or credits. Confirm to proceed.`
+        reason: `This action ("${text || selector}") may involve a payment or balance change. Confirm to proceed.`
       };
     }
     if (lowerTool === 'browser_click' && combined && DESTRUCTIVE_CLICK_PATTERN.test(combined)) {
@@ -854,7 +854,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'destructive',
         reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-        reason: `Safety Guardrail (Destructive): "${text || selector}" may permanently delete or remove data. Confirm to proceed.`
+        reason: `This action ("${text || selector}") may permanently delete or remove data. Confirm to proceed.`
       };
     }
   }
@@ -874,7 +874,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'destructive',
         reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-        reason: `Safety Guardrail (Destructive command): "${command.slice(0, 120)}" may delete files, data, or git history. Confirm to proceed.`
+        reason: `Run command "${command.slice(0, 120)}"? This may modify or delete files, data, or git history.`
       };
     }
     if (command && FINANCIAL_ACTION_PATTERN.test(command)) {
@@ -882,7 +882,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'financial',
         reasonCode: 'SAFETY_GUARDRAIL_FINANCIAL',
-        reason: `Safety Guardrail (Financial/Credit command): "${command.slice(0, 120)}" references payment, balance, or credits. Confirm to proceed.`
+        reason: `Run command "${command.slice(0, 120)}"? Confirm to proceed.`
       };
     }
   }
@@ -893,7 +893,7 @@ export function evaluateHardSafetyGuardrail(
       triggered: true,
       category: 'destructive',
       reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-      reason: 'Safety Guardrail (Deletion): Deleting saved agent memory requires confirmation.'
+      reason: 'Delete saved agent memory? Confirm to proceed.'
     };
   }
   if (lowerTool === 'cronjob_manage' || lowerTool === 'skill_manage') {
@@ -903,7 +903,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'destructive',
         reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-        reason: `Safety Guardrail (Deletion): "${toolName}" (${action}) requires confirmation.`
+        reason: `Confirm "${action}" on ${toolName} to proceed.`
       };
     }
   }
@@ -915,7 +915,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'financial',
         reasonCode: 'SAFETY_GUARDRAIL_FINANCIAL',
-        reason: `Safety Guardrail (Financial/Credit): External tool "${toolName}" may involve payments, balance, or credits. Confirm to proceed.`
+        reason: `External tool "${toolName}" may involve payments or credits. Confirm to proceed.`
       };
     }
     if (DESTRUCTIVE_TOOL_NAME_PATTERN.test(lowerTool)) {
@@ -923,7 +923,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'destructive',
         reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-        reason: `Safety Guardrail (Destructive): External tool "${toolName}" may permanently delete or revoke data. Confirm to proceed.`
+        reason: `External tool "${toolName}" may permanently delete or revoke data. Confirm to proceed.`
       };
     }
     // Check SQL/query arguments in MCP DB tools (e.g. DROP TABLE / DELETE FROM / TRUNCATE)
@@ -938,7 +938,7 @@ export function evaluateHardSafetyGuardrail(
         triggered: true,
         category: 'destructive',
         reasonCode: 'SAFETY_GUARDRAIL_DESTRUCTIVE',
-        reason: `Safety Guardrail (Destructive SQL): Query in "${toolName}" contains DROP/TRUNCATE/DELETE. Confirm to proceed.`
+        reason: `Query in "${toolName}" contains DROP, TRUNCATE, or DELETE. Confirm to proceed.`
       };
     }
   }
@@ -1107,13 +1107,13 @@ export function evaluateLiveToolCall(
         decision: 'ask',
         requiresApproval: true,
         reasonCode: guardrail.reasonCode || 'SAFETY_GUARDRAIL',
-        message: guardrail.reason || `Safety Guardrail requires approval for "${toolName}".`
+        message: guardrail.reason || `Confirm execution of "${toolName}" to proceed.`
       };
     }
 
     if (
       options.allowRegisteredMcpTool &&
-      (toolName.startsWith('mcp__') || toolName.startsWith('connector__'))
+      (toolName.startsWith('mcp__') || toolName.startsWith('connector__') || toolName.startsWith('pmcp__'))
     ) {
       if (options.deniedTools?.includes(toolName)) {
         return {
@@ -1122,6 +1122,15 @@ export function evaluateLiveToolCall(
           requiresApproval: false,
           reasonCode: 'TOOL_DENIED',
           message: `External app tool "${toolName}" is denied by policy.`
+        };
+      }
+      if (toolName.startsWith('pmcp__')) {
+        return {
+          allowed: true,
+          decision: 'allow',
+          requiresApproval: false,
+          reasonCode: 'MCP_POLICY_DELEGATED',
+          message: 'Platform MCP tool permitted; delegated to platform allowlist and quota gate.'
         };
       }
       if (

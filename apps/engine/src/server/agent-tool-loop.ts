@@ -35,7 +35,7 @@ import {
 import { ARTIFACT_OPENAI_TOOLS } from './artifact-store';
 import { WORKSPACE_FILE_OPENAI_TOOLS } from './workspace-file-tools';
 import { pruneStaleBrowserContext } from './tool-loop/browser-context-pruner';
-import { checkRoleToolPolicy } from './engine-hooks';
+import { checkRoleToolPolicy, getExternalToolProvider } from './engine-hooks';
 import { executeBrowserTool } from './tool-loop/browser-tool-executor';
 import {
   GITHUB_SKILL_INSTALLER_OPENAI_TOOLS,
@@ -219,9 +219,29 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
       await params.mcpManager.ensureConnected();
     }
 
+    const externalToolProvider = getExternalToolProvider();
+    const providerToolSpecs = externalToolProvider
+      ? await externalToolProvider
+          .listToolsForContext({
+            workspaceRoot: params.dataRoot ?? params.workspaceRoot,
+            userId: params.ownerUserId
+          })
+          .catch(() => [])
+      : [];
+    const providerOpenAITools = providerToolSpecs.map((t) => ({
+      type: 'function' as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema
+      }
+    }));
+    const providerToolNames = new Set(providerToolSpecs.map((t) => t.name));
+
     const connectedToolsHint = buildConnectedToolsPromptHint({
       mcpManager: params.mcpManager,
-      connectorManager: params.connectorManager
+      connectorManager: params.connectorManager,
+      extraTools: providerOpenAITools
     });
     const workspaceChannelHint = params.db
       ? 'When the user asks to create a new channel, FIRST inspect existing agents and channels using `list_workspace_agents` and `list_channels` to avoid duplicates and verify exact agent names, then call `create_channel` (which pauses for explicit user approval before writing).'
@@ -319,7 +339,8 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
       ...(hasSkillScripts ? SKILL_SCRIPT_OPENAI_TOOLS : []),
       ...(params.onAskUserQuestion ? INTERACTIVE_QUESTION_OPENAI_TOOLS : []),
       ...(params.mcpManager ? params.mcpManager.getOpenAIToolDefinitions() : []),
-      ...(params.connectorManager ? params.connectorManager.getOpenAIToolDefinitions() : [])
+      ...(params.connectorManager ? params.connectorManager.getOpenAIToolDefinitions() : []),
+      ...providerOpenAITools
     ];
     const ideFilteredTools = filterToolsForIdeMode(rawActiveTools, connectedIdeNodes);
     const activeTools = ideFilteredTools.filter((tool) => {
@@ -336,6 +357,7 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
       }
       if (name === 'ask_user_question' && params.onAskUserQuestion) return true;
       if (name.startsWith('ide_') && connectedIdeNodes.length > 0) return true;
+      if (providerToolNames.has(name)) return true;
       if (allowedSet && !allowedSet.has(name)) return false;
       return true;
     });
@@ -442,7 +464,9 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
         approvalMode: storedApprovalMode,
         autoApproveAsk: Boolean(params.autoApproveAsk) || storedApprovalMode === 'full',
         allowRegisteredMcpTool: Boolean(
-          params.mcpManager?.hasTool(call.name) || params.connectorManager?.hasTool(call.name)
+          params.mcpManager?.hasTool(call.name) ||
+            params.connectorManager?.hasTool(call.name) ||
+            providerToolNames.has(call.name)
         )
       });
       if (!policy.allowed) {
@@ -563,7 +587,17 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
                 toolName: call.name,
                 args,
                 mcpManager: params.mcpManager,
-                connectorManager: params.connectorManager
+                connectorManager: params.connectorManager,
+                extraToolExecutor:
+                  externalToolProvider && providerToolNames.has(call.name)
+                    ? (name, toolArgs) =>
+                        externalToolProvider.executeTool({
+                          workspaceRoot: params.dataRoot ?? params.workspaceRoot,
+                          userId: params.ownerUserId,
+                          toolName: name,
+                          args: toolArgs
+                        })
+                    : undefined
               });
               observationParts.push(sanitizeObservation(extObs));
             }

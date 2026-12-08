@@ -41,7 +41,7 @@ server
 
     console.log('');
     console.log('==============================================================');
-    console.log('  Employee Agents Open-Source Engine (AGPL-3.0)');
+    console.log('  Employee Agents Open-Source Engine (MIT)');
     console.log('==============================================================');
     console.log(`  Local URL   : ${localUrl}`);
     if (publicOrLanUrl !== localUrl) {

@@ -8,7 +8,8 @@ import {
   type WorkspaceStorageUsage
 } from './workspace-storage-quota';
 
-export const MAX_LIBRARY_DOWNLOAD_BYTES = 2 * 1024 * 1024; // 2 MB strict cap
+export const MAX_LIBRARY_DOWNLOAD_BYTES = 2 * 1024 * 1024; // 2 MB strict cap for non-image binaries
+export const MAX_LIBRARY_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB cap for image preview & download
 export const MAX_LIBRARY_PREVIEW_TEXT_BYTES = 256 * 1024; // 256 KB text preview cap
 export const MAX_LIBRARY_LIST_ITEMS = 1000;
 
@@ -146,6 +147,8 @@ function collectFilesFromDir(params: {
         } else if (st.isFile()) {
           const rel = relative(params.rootDir, absPath).replace(/\\/g, '/');
           const mimeType = inferMimeType(entry.name);
+          const imageFile = isImageMime(mimeType);
+          const maxBytes = imageFile ? MAX_LIBRARY_IMAGE_BYTES : MAX_LIBRARY_DOWNLOAD_BYTES;
           params.out.push({
             name: entry.name,
             relativePath: rel,
@@ -154,9 +157,9 @@ function collectFilesFromDir(params: {
             sizeBytes: st.size,
             updatedAt: Math.floor(st.mtimeMs),
             mimeType,
-            canDownload: st.size <= MAX_LIBRARY_DOWNLOAD_BYTES,
+            canDownload: st.size <= maxBytes,
             isTextPreviewable: isTextMime(mimeType),
-            isImagePreviewable: isImageMime(mimeType)
+            isImagePreviewable: imageFile && st.size <= MAX_LIBRARY_IMAGE_BYTES
           });
         }
       } catch {
@@ -225,6 +228,20 @@ export class WorkspaceLibraryService {
         throw new LibraryError(403, 'PATH_FORBIDDEN', 'Use attachment/sandbox source for this path.');
       }
     }
+    // Fallback to legacy <workspaceRoot>/attachments for files written before storage/attachments migration
+    if (params.source === 'attachment' && !existsSync(boundary.resolvedPath)) {
+      const legacyAttachmentsRoot = resolve(params.workspaceRoot, 'attachments');
+      if (legacyAttachmentsRoot !== rootDir && existsSync(legacyAttachmentsRoot)) {
+        const legacyBoundary = validatePathBoundary(legacyAttachmentsRoot, rel);
+        if (
+          legacyBoundary.isSafe &&
+          legacyBoundary.resolvedPath !== legacyAttachmentsRoot &&
+          existsSync(legacyBoundary.resolvedPath)
+        ) {
+          return { rootDir: legacyAttachmentsRoot, resolvedPath: legacyBoundary.resolvedPath };
+        }
+      }
+    }
     return { rootDir, resolvedPath: boundary.resolvedPath };
   }
 
@@ -255,6 +272,21 @@ export class WorkspaceLibraryService {
         out: files,
         maxItems: MAX_LIBRARY_LIST_ITEMS
       });
+      // Include agent DM conversation attachments if present
+      const agentAttach = resolve(layout.attachmentsDir, safeId);
+      if (existsSync(agentAttach)) {
+        const beforeCount = files.length;
+        collectFilesFromDir({
+          rootDir: agentAttach,
+          source: 'attachment',
+          ownerId: safeId,
+          out: files,
+          maxItems: MAX_LIBRARY_LIST_ITEMS
+        });
+        for (let i = beforeCount; i < files.length; i++) {
+          files[i].relativePath = `${safeId}/${files[i].relativePath}`;
+        }
+      }
     } else if (params.scope === 'channel') {
       const safeId = sanitizeSegment(params.targetId || '');
       const channelWs = resolve(layout.channelsDir, safeId, 'workspace');
@@ -321,6 +353,26 @@ export class WorkspaceLibraryService {
         out: files,
         maxItems: MAX_LIBRARY_LIST_ITEMS
       });
+      // Also include legacy <workspaceRoot>/attachments (e.g. earlier IDE screenshots) without duplicates
+      const legacyAttachmentsRoot = resolve(root, 'attachments');
+      if (legacyAttachmentsRoot !== layout.attachmentsDir && existsSync(legacyAttachmentsRoot)) {
+        const existingAttachmentPaths = new Set(
+          files.filter((f) => f.source === 'attachment').map((f) => f.relativePath)
+        );
+        const legacyItems: LibraryFileItem[] = [];
+        collectFilesFromDir({
+          rootDir: legacyAttachmentsRoot,
+          source: 'attachment',
+          ownerId: 'workspace',
+          out: legacyItems,
+          maxItems: MAX_LIBRARY_LIST_ITEMS
+        });
+        for (const item of legacyItems) {
+          if (!existingAttachmentPaths.has(item.relativePath) && files.length < MAX_LIBRARY_LIST_ITEMS) {
+            files.push(item);
+          }
+        }
+      }
       collectFilesFromDir({
         rootDir: layout.sandboxesDir,
         source: 'sandbox',
@@ -379,16 +431,19 @@ export class WorkspaceLibraryService {
     if (!st.isFile()) {
       throw new LibraryError(400, 'NOT_A_FILE', 'Target path is not a file.');
     }
-    if (params.download && st.size > MAX_LIBRARY_DOWNLOAD_BYTES) {
+    const fileName = basename(resolvedPath);
+    const mimeType = inferMimeType(fileName);
+    const imageFile = isImageMime(mimeType);
+    const maxBinaryBytes = imageFile ? MAX_LIBRARY_IMAGE_BYTES : MAX_LIBRARY_DOWNLOAD_BYTES;
+    const maxBinaryLabel = imageFile ? '15 MB' : '2 MB';
+
+    if (params.download && st.size > maxBinaryBytes) {
       throw new LibraryError(
         413,
         'DOWNLOAD_LIMIT_EXCEEDED',
-        `File exceeds the 2 MB Library download limit (${(st.size / (1024 * 1024)).toFixed(2)} MB).`
+        `File exceeds the ${maxBinaryLabel} Library download limit (${(st.size / (1024 * 1024)).toFixed(2)} MB).`
       );
     }
-
-    const fileName = basename(resolvedPath);
-    const mimeType = inferMimeType(fileName);
 
     if (!params.download && isTextMime(mimeType) && st.size > MAX_LIBRARY_PREVIEW_TEXT_BYTES) {
       const full = readFileSync(resolvedPath);
@@ -401,11 +456,11 @@ export class WorkspaceLibraryService {
       };
     }
 
-    if (!params.download && !isTextMime(mimeType) && st.size > MAX_LIBRARY_DOWNLOAD_BYTES) {
+    if (!params.download && !isTextMime(mimeType) && st.size > maxBinaryBytes) {
       throw new LibraryError(
         413,
         'PREVIEW_LIMIT_EXCEEDED',
-        'Binary file is too large for inline preview (max 2 MB).'
+        `Binary file is too large for inline preview (max ${maxBinaryLabel}).`
       );
     }
 

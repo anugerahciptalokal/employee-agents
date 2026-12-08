@@ -1,8 +1,8 @@
 {
   "name": "employee-agents-engine",
   "version": "1.0.0",
-  "description": "Open-source self-hosted AI agent runtime engine for Employee Agents (AGPL-3.0)",
-  "license": "AGPL-3.0-only",
+  "description": "Open-source self-hosted AI agent runtime engine for Employee Agents (MIT)",
+  "license": "MIT",
   "type": "module",
   "workspaces": [
     "packages/contracts",

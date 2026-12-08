@@ -1,4 +1,4 @@
-# Employee Agents Open-Source Engine (AGPL-3.0)
+# Employee Agents Open-Source Engine (MIT)
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
