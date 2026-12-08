@@ -1449,6 +1449,34 @@ export class WorkspaceDatabase {
     }
   }
 
+  public getPinnedConversationIds(): string[] {
+    const raw = this.getWorkspaceState('chat.pinnedConversations');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const unique: string[] = [];
+      for (const entry of parsed) {
+        if (typeof entry === 'string' && entry.trim() && !unique.includes(entry.trim())) {
+          unique.push(entry.trim());
+        }
+      }
+      return unique;
+    } catch {
+      return [];
+    }
+  }
+
+  public setConversationPinned(conversationId: string, pinned: boolean): string[] {
+    const cleanId = (conversationId || '').trim();
+    const current = this.getPinnedConversationIds();
+    if (!cleanId) return current;
+    const without = current.filter((id) => id !== cleanId);
+    const next = pinned ? [cleanId, ...without] : without;
+    this.setWorkspaceState('chat.pinnedConversations', JSON.stringify(next));
+    return next;
+  }
+
   public registerPairedDevice(device: {
     id: string;
     deviceName: string;

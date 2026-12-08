@@ -1702,6 +1702,7 @@ export class StandaloneServer {
       const activeThinkingListByConversation = activeRunner ? activeRunner.getActiveThinkingListMap() : {};
       const assignsByConversation = activeRunner ? activeRunner.getActiveAssignsMap() : {};
       const queuedMessagesByConversation = activeRunner ? activeRunner.getQueuedMessagesMap() : {};
+      const pinnedConversationIds = db.getPinnedConversationIds();
 
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Content-Type', 'application/json');
@@ -1717,9 +1718,38 @@ export class StandaloneServer {
           thinkingByConversation,
           activeThinkingListByConversation,
           assignsByConversation,
-          queuedMessagesByConversation
+          queuedMessagesByConversation,
+          pinnedConversationIds
         })
       );
+      return;
+    }
+
+    // 1y-2. /api/conversations/:id/pin (PUT - Persist pinned agent/channel IDs in SQLite)
+    const convPinMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/pin$/);
+    if (convPinMatch && req.method === 'PUT') {
+      try {
+        const conversationId = decodeURIComponent(convPinMatch[1]).trim();
+        const data = await this.readJsonBody<{ pinned?: boolean }>(req);
+        const pinnedConversationIds = db.setConversationPinned(
+          conversationId,
+          Boolean(data?.pinned)
+        );
+        const wsId = this.tenantStorage.getStore()?.workspaceId || 'default';
+        this.workspaceWsHub.broadcastExtensionEvent(
+          {
+            type: 'workspace:changed',
+            data: { reason: 'conversation:pin', conversationId, pinnedConversationIds }
+          },
+          wsId
+        );
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ success: true, pinnedConversationIds }));
+      } catch (err: unknown) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: String(err) }));
+      }
       return;
     }
 
@@ -4533,6 +4563,71 @@ export class StandaloneServer {
     res.end(JSON.stringify({ error: 'Not found', edition: 'oss' }));
   }
 
+  private sendOssIdeConnectPage(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const parsedUrl = new URL(req.url || '/ide-connect', 'http://localhost');
+    const code = (parsedUrl.searchParams.get('code') || '').trim();
+    const safeCode = code.replace(/[^a-zA-Z0-9_-]/g, '');
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Connect IDE — Employee Agents Engine</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b141a;color:#e9edef;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px}
+    .card{width:100%;max-width:420px;background:#111b21;border:1px solid #222d34;border-radius:16px;padding:28px;text-align:center}
+    h1{font-size:18px;margin:0 0 8px}
+    p{font-size:13px;color:#8696a0;margin:0 0 20px;line-height:1.5}
+    .code{font-family:monospace;font-size:13px;background:#0b141a;border:1px solid #2a3942;border-radius:10px;padding:10px;margin-bottom:20px;color:#00a884;word-break:break-all}
+    button{width:100%;padding:11px 16px;border-radius:10px;border:none;background:#00a884;color:#111b21;font-weight:600;font-size:14px;cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .status{margin-top:14px;font-size:13px;min-height:20px}
+    .ok{color:#00a884}.err{color:#f87171}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Connect IDE Extension</h1>
+    <p>Approve this request to pair VS Code or Antigravity IDE with your local Employee Agents Engine.</p>
+    <div class="code">${safeCode || 'Missing authorization code'}</div>
+    <button id="approveBtn" ${safeCode ? '' : 'disabled'}>Approve &amp; Connect IDE</button>
+    <div id="status" class="status"></div>
+  </div>
+  <script>
+    const btn = document.getElementById('approveBtn');
+    const statusEl = document.getElementById('status');
+    const code = ${JSON.stringify(safeCode)};
+    btn?.addEventListener('click', async () => {
+      if (!code) return;
+      btn.disabled = true;
+      btn.textContent = 'Connecting...';
+      statusEl.textContent = '';
+      try {
+        const res = await fetch('/api/ide/auth/approve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to approve IDE connection.');
+        statusEl.className = 'status ok';
+        statusEl.textContent = 'Connected! You can return to your IDE now.';
+        btn.textContent = 'Connected';
+      } catch (e) {
+        statusEl.className = 'status err';
+        statusEl.textContent = e && e.message ? e.message : 'Approval failed.';
+        btn.disabled = false;
+        btn.textContent = 'Approve & Connect IDE';
+      }
+    });
+  </script>
+</body>
+</html>`);
+  }
+
   private serveStatic(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): void {
     if (this.isOssAdminEnabled() && (pathname === '/admin' || pathname.startsWith('/admin/'))) {
       this.serveOssAdminStatic(req, res, pathname);
@@ -4542,6 +4637,10 @@ export class StandaloneServer {
     if (this.edition === 'oss') {
       if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
         void this.sendOssLandingPage(req, res);
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/ide-connect') {
+        this.sendOssIdeConnectPage(req, res);
         return;
       }
       res.statusCode = 404;

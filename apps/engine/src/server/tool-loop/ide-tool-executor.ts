@@ -310,18 +310,36 @@ export function buildIdeBridgeSystemPrompt(
         cachedInstructionDoc.content,
         '=== END PROJECT INSTRUCTIONS ==='
       ].join('\n')
-    : 'PROJECT MARKDOWN INSTRUCTIONS RULE: When the user asks you to work on an open IDE workspace folder, FIRST call `ide_find_instruction_file` (default `name: "AGENTS.md"`). If `AGENTS.md` is found, read and follow its instructions immediately. If `AGENTS.md` is NOT found, ask the user whether they have a custom Markdown instruction file for this project (for example, if they reply "namanya bbbb", immediately call `ide_find_instruction_file` with `name: "bbbb"` to locate and read `bbbb.md`).';
+    : 'PROJECT MARKDOWN INSTRUCTIONS RULE: When YOU are the executing developer working on an open IDE workspace folder (not delegating as a Team Lead), FIRST call `ide_find_instruction_file` (default `name: "AGENTS.md"`). If `AGENTS.md` is found, read and follow its instructions immediately. If `AGENTS.md` is NOT found, ask the user whether they have a custom Markdown instruction file for this project (for example, if they reply "namanya bbbb", immediately call `ide_find_instruction_file` with `name: "bbbb"` to locate and read `bbbb.md`).';
+
+  const isDirectIdeChat = Boolean(preferredNode);
+  const headerLine = isDirectIdeChat
+    ? '=== ACTIVE LOCAL IDE EXTENSION MODE ==='
+    : '=== LOCAL IDE CAPABILITY (OPTIONAL — USE ONLY FOR CODING/LOCAL-FILE REQUESTS) ===';
+
+  const intentGateRule =
+    'INTENT GATE RULE: Do NOT call any `ide_*` tool (`ide_find_instruction_file`, `ide_list_files`, `ide_read_file`, `ide_search_code`, `ide_edit_file`, `ide_run_command`) for casual chat, general Q&A, image/media questions, image generation, or any topic unrelated to local code, files, git, or terminal work.';
+
+  const executionLines = isDirectIdeChat
+    ? [
+        'MANDATORY EXECUTION RULE: The user is chatting from their live local IDE right now. When the request is about code, files, git, or commands and a folder is open, you HAVE direct read/write/terminal access via `ide_list_files`, `ide_read_file`, `ide_search_code`, `ide_edit_file`, `ide_run_command`, and `ide_find_instruction_file`. You can also call `ide_open_folder` to open a specific local project folder in their IDE.',
+        'Use `ide_list_files`, `ide_read_file`, and `ide_search_code` immediately whenever the user asks about an open workspace, project, files, or code.',
+        'Use `ide_edit_file` to create/modify files directly inside their open local folder and `ide_run_command` to run `npm install`, builds, or tests locally (the IDE will automatically show an Approve/Reject card to the user).'
+      ]
+    : [
+        'OPTIONAL IDE ACCESS: A local IDE is connected and available ONLY if the user explicitly asks about their local repository, source code, files, git branches, or terminal commands. When they do ask about local code/projects, you have direct access via `ide_list_files`, `ide_read_file`, `ide_search_code`, `ide_edit_file`, `ide_run_command`, `ide_open_folder`, and `ide_find_instruction_file`.'
+      ];
 
   return [
-    '=== ACTIVE LOCAL IDE EXTENSION MODE ===',
+    headerLine,
     'CONNECTED LOCAL IDE WORKSPACE(S):',
     summary,
+    intentGateRule,
     noFolderRule,
     instructionRule,
-    'MANDATORY EXECUTION RULE: The user has a live local IDE connected right now. When a folder is open, you HAVE direct read/write/terminal access to their local computer via `ide_list_files`, `ide_read_file`, `ide_search_code`, `ide_edit_file`, `ide_run_command`, and `ide_find_instruction_file`. You can also call `ide_open_folder` to open a specific local project folder in their IDE.',
-    'ALWAYS use `ide_list_files`, `ide_read_file`, and `ide_search_code` immediately whenever the user asks about an open workspace, project, files, or code.',
-    'ALWAYS use `ide_edit_file` to create/modify files directly inside their open local folder and `ide_run_command` to run `npm install`, builds, or tests locally (the IDE will automatically show an Approve/Reject card to the user).',
+    ...executionLines,
     'When the user asks which local IDEs or folders are connected, list the connected IDE(s) above clearly with their project name and local path.',
+    'PRIVACY & UX RULE: NEVER include internal deviceId values, agent UUIDs, or channel IDs in your user-facing replies or handoff messages — use internal IDs only in tool call arguments and refer to workspaces and teammates by human-readable name.',
     multiNodeRule
   ]
     .filter(Boolean)

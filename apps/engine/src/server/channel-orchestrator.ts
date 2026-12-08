@@ -217,9 +217,10 @@ export function buildChannelSquadPromptBlock(
       ...rosterLines,
       `Strict Delegation Rules:`,
       `1. Whenever a user request (or any step of it) matches a teammate's specialty, you MUST delegate that execution by calling \`channel_assign\` (with exact \`agent_name\` and a clear, self-contained \`instruction\`) or \`channel_transfer\` (if transferring full ownership to a single specialist).`,
-      `2. DO NOT perform specialist execution work (such as coding, web research/scraping, or design) yourself when a matching specialist teammate is listed above, and DO NOT pretend or claim in prose that a teammate did the work without actually invoking \`channel_assign\` or \`channel_transfer\`.`,
+      `2. DO NOT call IDE or coding tools (\`ide_find_instruction_file\`, \`ide_read_file\`, \`ide_edit_file\`, \`ide_run_command\`) or perform specialist execution work (such as coding, web research/scraping, or design) yourself when a matching specialist teammate is listed above — immediately call \`channel_assign\` or \`channel_transfer\` FIRST so the specialist executes the tools and replies under their own name. DO NOT pretend or claim in prose that a teammate did the work without actually invoking \`channel_assign\` or \`channel_transfer\`.`,
       `3. For multi-step projects, coordinate by calling \`channel_assign\` for each specialist stage in order (e.g., Researcher first, then Programmer), passing verified outputs between stages, and synthesize the final update.`,
-      `4. Only respond directly without delegating when the request is a simple greeting, status/clarification question, or strictly within your own exclusive role.`
+      `4. Only respond directly without delegating when the request is a simple greeting, status/clarification question, or strictly within your own exclusive role.`,
+      `5. NEVER expose internal IDs (agent UUIDs, channel IDs, or \`deviceId\` values) in user-facing chat messages or handoff summaries — always refer to teammates and workspaces by human-readable name only.`
     ].join('\n');
   }
 
@@ -331,7 +332,7 @@ export async function executeSendToChannelHandoff(
     return { accepted: false, reason: 'nested_channel_handoff_forbidden' };
   }
 
-  const handoffContent = `Request from teammate ${input.sourceAgent.name} (${input.sourceAgent.id}):\n${input.brief}`;
+  const handoffContent = `Handoff from @${input.sourceAgent.name}:\n${input.brief}`;
   await input.postMessage({
     channelId: input.targetChannel.id,
     content: handoffContent,
