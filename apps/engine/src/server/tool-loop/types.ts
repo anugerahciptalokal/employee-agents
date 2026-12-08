@@ -60,7 +60,7 @@ export interface AgentToolLoopParams {
   turnId?: string;
   onBrowserEvent?: (event: BrowserSyncEvent) => void;
   onWorkspaceChanged?: (reason: string) => void;
-  onToolStep?: (step: string) => void;
+  onToolStep?: (step: string, meta?: { toolName: string }) => void;
   onAskTeammate?: (teammateName: string, question: string) => Promise<string>;
   onHandoffToChannel?: (channelName: string, brief: string) => Promise<string>;
   onChannelAssign?: (agentName: string, instruction: string) => Promise<string>;

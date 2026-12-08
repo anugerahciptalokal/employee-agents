@@ -12,11 +12,16 @@ export function buildConnectedToolsPromptHint(input: {
     ...(input.connectorManager ? input.connectorManager.getOpenAIToolDefinitions() : []),
     ...(input.extraTools || [])
   ];
-  if (liveExternalTools.length === 0) return '';
+  if (liveExternalTools.length === 0) {
+    return [
+      'Connected external app/MCP tools currently registered and available on this turn: NONE.',
+      'IMPORTANT: External apps and MCP tools can be connected or disconnected mid-conversation. Do NOT claim, list, or offer any external app or MCP tool from earlier chat history as currently connected or available on this turn.'
+    ].join('\n');
+  }
   return [
     'Connected external app tools currently registered and available on this turn:',
     ...liveExternalTools.map((t) => `- ${t.function.name}: ${t.function.description || ''}`.trim()),
-    'IMPORTANT: Tools can be added or updated mid-conversation. When a user request matches any connected external/platform tool above (such as generating images or videos), call the matching tool directly without requiring the user to name it explicitly—and ignore any earlier assistant messages in chat history that claimed a tool was missing.'
+    'IMPORTANT: Tools can be connected or disconnected mid-conversation. ONLY the external/platform tools listed above are currently connected and available on this turn—never claim or offer any other external app/MCP tool from earlier chat history as still connected. When a user request matches any connected external/platform tool above (such as generating images or videos), call the matching tool directly without requiring the user to name it explicitly, and ignore any earlier assistant messages in chat history that claimed it was missing.'
   ].join('\n');
 }
 

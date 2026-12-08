@@ -501,7 +501,7 @@ export async function runAgentToolLoop(params: AgentToolLoopParams): Promise<Age
         continue;
       }
 
-      params.onToolStep?.(formatToolStepLabel(call.name, args));
+      params.onToolStep?.(formatToolStepLabel(call.name, args), { toolName: call.name });
       if (call.name.startsWith('browser_')) {
         usedBrowserTool = true;
       }

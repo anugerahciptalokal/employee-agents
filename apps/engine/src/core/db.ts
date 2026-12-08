@@ -256,6 +256,7 @@ export class WorkspaceDatabase {
         status TEXT NOT NULL,
         duration_ms INTEGER NOT NULL,
         tool_calls_count INTEGER NOT NULL DEFAULT 0,
+        tool_calls_json TEXT,
         error_message TEXT,
         created_at INTEGER NOT NULL
       );
@@ -412,6 +413,12 @@ export class WorkspaceDatabase {
 
     try {
       this.db.exec('ALTER TABLE artifacts ADD COLUMN parent_artifact_id TEXT;');
+    } catch {
+      // Column already exists
+    }
+
+    try {
+      this.db.exec('ALTER TABLE turn_traces ADD COLUMN tool_calls_json TEXT;');
     } catch {
       // Column already exists
     }
@@ -1912,14 +1919,19 @@ export class WorkspaceDatabase {
     status: 'success' | 'error';
     durationMs: number;
     toolCallsCount: number;
+    toolCalls?: Array<{ name: string; label: string; at: number }>;
     errorMessage?: string;
     createdAt: number;
   }): void {
+    const toolCallsJson =
+      Array.isArray(trace.toolCalls) && trace.toolCalls.length > 0
+        ? JSON.stringify(trace.toolCalls)
+        : null;
     this.db
       .prepare(
         `INSERT OR REPLACE INTO turn_traces
-         (id, turn_id, conversation_id, agent_id, model, status, duration_ms, tool_calls_count, error_message, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, turn_id, conversation_id, agent_id, model, status, duration_ms, tool_calls_count, tool_calls_json, error_message, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         trace.id,
@@ -1930,6 +1942,7 @@ export class WorkspaceDatabase {
         trace.status,
         trace.durationMs,
         trace.toolCallsCount,
+        toolCallsJson,
         trace.errorMessage || null,
         trace.createdAt
       );

@@ -544,6 +544,76 @@ export class AIGatewayClient {
       };
 
       let streamDone = false;
+      let streamError: string | null = null;
+      let incompleteReason: string | null = null;
+      let lastEventType = '';
+      let hadReasoning = false;
+      const responsesFnCalls = new Map<
+        string,
+        { id?: string; name: string; argsRaw: string; finalized?: boolean }
+      >();
+      const seenToolCallKeys = new Set<string>();
+
+      const pushToolCallOnce = (tc: { id?: string; name: string; arguments: Record<string, unknown> }) => {
+        const cleanName = tc.name.trim();
+        if (!cleanName) return;
+        const dedupKey = tc.id ? `id:${tc.id}` : `sig:${cleanName}:${JSON.stringify(tc.arguments)}`;
+        if (seenToolCallKeys.has(dedupKey)) return;
+        seenToolCallKeys.add(dedupKey);
+        toolCalls.push({
+          ...(tc.id ? { id: tc.id } : {}),
+          name: cleanName,
+          arguments: tc.arguments
+        });
+      };
+
+      const extractFromResponsesPayload = (respObj: unknown): void => {
+        if (!respObj || typeof respObj !== 'object') return;
+        const r = respObj as {
+          output_text?: unknown;
+          output?: Array<{
+            type?: unknown;
+            content?: Array<{ text?: unknown }>;
+            call_id?: unknown;
+            id?: unknown;
+            name?: unknown;
+            arguments?: unknown;
+          }>;
+        };
+        if (!text && typeof r.output_text === 'string' && r.output_text) {
+          text += r.output_text;
+          params.onDelta?.(r.output_text);
+        }
+        if (Array.isArray(r.output)) {
+          for (const item of r.output) {
+            if (item?.type === 'message' && Array.isArray(item.content)) {
+              if (!text) {
+                let itemText = '';
+                for (const part of item.content) {
+                  if (typeof part?.text === 'string') itemText += part.text;
+                }
+                if (itemText) {
+                  text += itemText;
+                  params.onDelta?.(itemText);
+                }
+              }
+            } else if (item?.type === 'function_call' && typeof item.name === 'string') {
+              const callId =
+                typeof item.call_id === 'string' && item.call_id.trim()
+                  ? item.call_id.trim()
+                  : typeof item.id === 'string' && item.id.trim()
+                    ? item.id.trim()
+                    : undefined;
+              pushToolCallOnce({
+                ...(callId ? { id: callId } : {}),
+                name: item.name.trim(),
+                arguments: parseArgsJson(item.arguments)
+              });
+            }
+          }
+        }
+      };
+
       const processSseLine = (line: string): void => {
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) return;
@@ -554,14 +624,43 @@ export class AIGatewayClient {
         }
         try {
           const chunkJson = JSON.parse(dataPayload);
+          if (typeof chunkJson?.type === 'string' && chunkJson.type) {
+            lastEventType = chunkJson.type;
+          }
+
+          if (chunkJson?.type === 'error' || chunkJson?.type === 'response.failed') {
+            const errMsg =
+              chunkJson?.response?.error?.message ||
+              chunkJson?.error?.message ||
+              (typeof chunkJson?.message === 'string' ? chunkJson.message : '') ||
+              'AI Gateway stream failed.';
+            streamError = String(errMsg);
+            streamDone = true;
+            return;
+          }
+
+          if (chunkJson?.type === 'response.incomplete') {
+            usage = extractUsage(chunkJson?.response ?? chunkJson) ?? usage;
+            extractFromResponsesPayload(chunkJson?.response);
+            const reason =
+              chunkJson?.response?.incomplete_details?.reason ||
+              chunkJson?.incomplete_details?.reason ||
+              'incomplete';
+            incompleteReason = String(reason);
+            streamDone = true;
+            return;
+          }
+
           if (
             chunkJson?.type === 'response.completed' ||
             chunkJson?.type === 'response.done'
           ) {
             usage = extractUsage(chunkJson?.response ?? chunkJson) ?? usage;
+            extractFromResponsesPayload(chunkJson?.response);
             streamDone = true;
             return;
           }
+
           const reasoningDelta =
             ((chunkJson?.type === 'response.reasoning_summary_text.delta' ||
               chunkJson?.type === 'response.reasoning_text.delta') &&
@@ -575,8 +674,10 @@ export class AIGatewayClient {
               ? chunkJson.choices[0].delta.reasoning
               : '');
           if (reasoningDelta) {
+            hadReasoning = true;
             params.onReasoningDelta?.(reasoningDelta);
           }
+
           const delta =
             (chunkJson?.type === 'response.output_text.delta' && typeof chunkJson?.delta === 'string'
               ? chunkJson.delta
@@ -588,17 +689,79 @@ export class AIGatewayClient {
             text += delta;
             params.onDelta?.(delta);
           }
+
+          if (
+            chunkJson?.type === 'response.output_item.added' &&
+            chunkJson?.item?.type === 'function_call' &&
+            typeof chunkJson.item.name === 'string'
+          ) {
+            const key =
+              (typeof chunkJson.item.id === 'string' && chunkJson.item.id) ||
+              (typeof chunkJson.item.call_id === 'string' && chunkJson.item.call_id) ||
+              `idx:${String(chunkJson.output_index ?? responsesFnCalls.size)}`;
+            const callId =
+              typeof chunkJson.item.call_id === 'string' && chunkJson.item.call_id
+                ? chunkJson.item.call_id
+                : typeof chunkJson.item.id === 'string' && chunkJson.item.id
+                  ? chunkJson.item.id
+                  : undefined;
+            responsesFnCalls.set(key, {
+              ...(callId ? { id: callId } : {}),
+              name: chunkJson.item.name.trim(),
+              argsRaw: typeof chunkJson.item.arguments === 'string' ? chunkJson.item.arguments : ''
+            });
+          }
+
+          if (
+            chunkJson?.type === 'response.function_call_arguments.delta' &&
+            typeof chunkJson?.delta === 'string'
+          ) {
+            const key =
+              (typeof chunkJson.item_id === 'string' && chunkJson.item_id) ||
+              `idx:${String(chunkJson.output_index ?? 0)}`;
+            const existing = responsesFnCalls.get(key);
+            if (existing) {
+              existing.argsRaw += chunkJson.delta;
+            }
+          }
+
+          if (
+            chunkJson?.type === 'response.function_call_arguments.done' &&
+            typeof chunkJson?.arguments === 'string'
+          ) {
+            const key =
+              (typeof chunkJson.item_id === 'string' && chunkJson.item_id) ||
+              `idx:${String(chunkJson.output_index ?? 0)}`;
+            const existing = responsesFnCalls.get(key);
+            if (existing) {
+              existing.argsRaw = chunkJson.arguments;
+            }
+          }
+
           if (
             chunkJson?.type === 'response.output_item.done' &&
             chunkJson?.item?.type === 'function_call' &&
             typeof chunkJson.item.name === 'string'
           ) {
-            toolCalls.push({
-              ...(typeof chunkJson.item.call_id === 'string' ? { id: chunkJson.item.call_id } : {}),
+            const key =
+              (typeof chunkJson.item.id === 'string' && chunkJson.item.id) ||
+              (typeof chunkJson.item.call_id === 'string' && chunkJson.item.call_id) ||
+              `idx:${String(chunkJson.output_index ?? 0)}`;
+            const existing = responsesFnCalls.get(key);
+            if (existing) existing.finalized = true;
+            const callId =
+              typeof chunkJson.item.call_id === 'string' && chunkJson.item.call_id
+                ? chunkJson.item.call_id
+                : typeof chunkJson.item.id === 'string' && chunkJson.item.id
+                  ? chunkJson.item.id
+                  : undefined;
+            pushToolCallOnce({
+              ...(callId ? { id: callId } : {}),
               name: chunkJson.item.name.trim(),
               arguments: parseArgsJson(chunkJson.item.arguments)
             });
           }
+
           const deltaCalls =
             chunkJson?.choices?.[0]?.delta?.tool_calls ||
             chunkJson?.choices?.[0]?.message?.tool_calls;
@@ -619,31 +782,39 @@ export class AIGatewayClient {
         }
       };
 
+      const flushStreamedToolCalls = (): void => {
+        for (const entry of responsesFnCalls.values()) {
+          if (!entry.finalized && entry.name.trim()) {
+            pushToolCallOnce({
+              ...(entry.id ? { id: entry.id } : {}),
+              name: entry.name.trim(),
+              arguments: parseArgsJson(entry.argsRaw)
+            });
+          }
+        }
+        for (const entry of streamedToolCalls.values()) {
+          if (entry.name.trim()) {
+            pushToolCallOnce({
+              ...(entry.id ? { id: entry.id } : {}),
+              name: entry.name.trim(),
+              arguments: parseArgsJson(entry.argsRaw)
+            });
+          }
+        }
+      };
+
       defaultGatewayRateLimitStore.capture(cleanBaseUrl, model, response.headers);
 
       const contentType = response.headers.get('content-type') || '';
       if (params.onDelta && response.body && contentType.includes('text/event-stream')) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        const streamIdleTimeoutMs = Math.min(45_000, Math.max(15_000, effectiveTimeoutMs));
         let buffer = '';
         try {
+          // Wait cleanly under the primary request AbortController (effectiveTimeoutMs)
+          // instead of cutting off slow reasoning models at a short artificial idle timer.
           while (!streamDone) {
-            let idleTimer: ReturnType<typeof setTimeout> | null = null;
-            const readResult = await Promise.race([
-              reader.read(),
-              new Promise<{ done: true; value: undefined; timedOut: true }>((resolve) => {
-                idleTimer = setTimeout(
-                  () => resolve({ done: true, value: undefined, timedOut: true }),
-                  streamIdleTimeoutMs
-                );
-              })
-            ]);
-            if (idleTimer) clearTimeout(idleTimer);
-            if ('timedOut' in readResult && readResult.timedOut) {
-              void reader.cancel().catch(() => {});
-              break;
-            }
+            const readResult = await reader.read();
             if (readResult.done) break;
             buffer += decoder.decode(readResult.value, { stream: true });
             const lines = buffer.split('\n');
@@ -663,30 +834,14 @@ export class AIGatewayClient {
         } finally {
           reader.releaseLock();
         }
-        for (const entry of streamedToolCalls.values()) {
-          if (entry.name.trim()) {
-            toolCalls.push({
-              ...(entry.id ? { id: entry.id } : {}),
-              name: entry.name.trim(),
-              arguments: parseArgsJson(entry.argsRaw)
-            });
-          }
-        }
+        flushStreamedToolCalls();
       } else {
         const rawText = await response.text();
         if (rawText.trim().startsWith('data:')) {
           for (const line of rawText.split('\n')) {
             processSseLine(line);
           }
-          for (const entry of streamedToolCalls.values()) {
-            if (entry.name.trim()) {
-              toolCalls.push({
-                ...(entry.id ? { id: entry.id } : {}),
-                name: entry.name.trim(),
-                arguments: parseArgsJson(entry.argsRaw)
-              });
-            }
-          }
+          flushStreamedToolCalls();
         } else {
           try {
           const data = JSON.parse(rawText);
@@ -698,7 +853,7 @@ export class AIGatewayClient {
                   if (typeof part?.text === 'string') responsesText += part.text;
                 }
               } else if (item?.type === 'function_call' && typeof item.name === 'string') {
-                toolCalls.push({
+                pushToolCallOnce({
                   ...(typeof item.call_id === 'string' ? { id: item.call_id } : {}),
                   name: item.name.trim(),
                   arguments: parseArgsJson(item.arguments)
@@ -717,7 +872,7 @@ export class AIGatewayClient {
             for (const tc of msgToolCalls) {
               const fnName = tc?.function?.name || tc?.name;
               if (typeof fnName === 'string' && fnName.trim()) {
-                toolCalls.push({
+                pushToolCallOnce({
                   ...(typeof tc?.id === 'string' ? { id: tc.id } : {}),
                   name: fnName.trim(),
                   arguments: parseArgsJson(tc?.function?.arguments ?? tc?.arguments)
@@ -736,8 +891,24 @@ export class AIGatewayClient {
         }
       }
 
+      if (streamError && !text && toolCalls.length === 0) {
+        return {
+          success: false,
+          error: redactSecrets(streamError, knownSecrets)
+        };
+      }
       if (!text && toolCalls.length === 0) {
-        return { success: false, error: 'No text choice returned by AI Gateway.' };
+        if (incompleteReason) {
+          return {
+            success: false,
+            error: `AI Gateway response incomplete (${incompleteReason}).`
+          };
+        }
+        const diagParts: string[] = [];
+        if (lastEventType) diagParts.push(`lastEvent=${lastEventType}`);
+        if (hadReasoning) diagParts.push('reasoningOnly=true');
+        const diagSuffix = diagParts.length > 0 ? ` (${diagParts.join(', ')})` : '';
+        return { success: false, error: `No text choice returned by AI Gateway.${diagSuffix}` };
       }
       return {
         success: true,

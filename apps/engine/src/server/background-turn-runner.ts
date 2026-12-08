@@ -207,6 +207,13 @@ export interface CancelTurnOptions {
   clearQueue?: boolean;
 }
 
+export function isCancelledTurnError(rawError?: string | null, aborted?: boolean): boolean {
+  if (aborted) return true;
+  const clean = String(rawError || '').trim();
+  if (!clean) return false;
+  return /^(turn cancelled|request cancelled|aborted)\.?$/i.test(clean);
+}
+
 export class BackgroundTurnRunner {
   private readonly activeTurns = new Map<string, Map<string, AbortController>>();
   private readonly activeTurnMeta = new Map<
@@ -1881,8 +1888,8 @@ export class BackgroundTurnRunner {
                 preferredIdeDeviceId: intent.ideDeviceId,
                 onBrowserEvent: this.onBrowserEvent,
           onWorkspaceChanged: this.onWorkspaceChanged,
-                onToolStep: (step) => {
-                  ownerTraceRecorder.incrementToolCalls();
+                onToolStep: (step, meta) => {
+                  ownerTraceRecorder.recordToolCall({ name: meta?.toolName, label: step });
                   this.onTurnActivity?.({
                     kind: 'turn:step',
                     conversationId,
@@ -2102,6 +2109,25 @@ export class BackgroundTurnRunner {
               success: true,
               userMessage,
               agentMessage: lastMessage
+            };
+          }
+
+          if (isCancelledTurnError(lastError, turnController.signal.aborted)) {
+            const cancelledMsg = db.addMessage(
+              conversationId,
+              '⚠️ Request cancelled.',
+              'agent',
+              agentName,
+              agentId,
+              undefined,
+              requestId
+            );
+            return {
+              success: false,
+              userMessage,
+              agentMessage: cancelledMsg,
+              error: 'Request cancelled.',
+              errorCode: 'CANCELLED'
             };
           }
 
@@ -2360,8 +2386,8 @@ export class BackgroundTurnRunner {
                 preferredIdeDeviceId: intent.ideDeviceId,
                   onBrowserEvent: this.onBrowserEvent,
           onWorkspaceChanged: this.onWorkspaceChanged,
-                  onToolStep: (step) => {
-                    handoffTrace.incrementToolCalls();
+                  onToolStep: (step, meta) => {
+                    handoffTrace.recordToolCall({ name: meta?.toolName, label: step });
                     this.onTurnActivity?.({
                       kind: 'turn:step',
                       conversationId: targetChannel.id,
@@ -2546,8 +2572,8 @@ export class BackgroundTurnRunner {
               lastPartialText: checkpointStep.lastPartialText
             });
           },
-          onToolStep: (step) => {
-            traceRecorder.incrementToolCalls();
+          onToolStep: (step, meta) => {
+            traceRecorder.recordToolCall({ name: meta?.toolName, label: step });
             this.onTurnActivity?.({
               kind: 'turn:step',
               conversationId,
@@ -2813,6 +2839,24 @@ export class BackgroundTurnRunner {
         }
 
         const errText = completion.error || 'Unable to connect to AI Gateway.';
+        if (isCancelledTurnError(errText, turnController.signal.aborted)) {
+          const cancelledMsg = db.addMessage(
+            conversationId,
+            '⚠️ Request cancelled.',
+            'agent',
+            agentName,
+            agentId,
+            undefined,
+            requestId
+          );
+          return {
+            success: false,
+            userMessage,
+            agentMessage: cancelledMsg,
+            error: 'Request cancelled.',
+            errorCode: 'CANCELLED'
+          };
+        }
         const savedInterrupted = markTurnCheckpointInterrupted(db, conversationId, errText);
         if (savedInterrupted) {
           flushInterruptedTurnToMemory({
@@ -2852,6 +2896,24 @@ export class BackgroundTurnRunner {
         };
       } catch (err) {
         const rawErrMsg = err instanceof Error ? err.message : String(err);
+        if (isCancelledTurnError(rawErrMsg, turnController.signal.aborted)) {
+          const cancelledMsg = db.addMessage(
+            conversationId,
+            '⚠️ Request cancelled.',
+            'agent',
+            resolvedAgentName,
+            conversationId,
+            undefined,
+            requestId
+          );
+          return {
+            success: false,
+            userMessage,
+            agentMessage: cancelledMsg,
+            error: 'Request cancelled.',
+            errorCode: 'CANCELLED'
+          };
+        }
         const savedInterrupted = markTurnCheckpointInterrupted(db, conversationId, rawErrMsg);
         const catchAgentId = intent.conversationType === 'agent' ? conversationId : '';
         if (savedInterrupted && catchAgentId) {
