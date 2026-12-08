@@ -295,7 +295,7 @@ export function buildIdeBridgeSystemPrompt(
   const activeHasNoFolder = Boolean(preferredNode && !preferredNode.rootPath?.trim());
   const noFolderRule =
     !hasAnyOpenFolder || activeHasNoFolder
-      ? 'EMPTY IDE WINDOW RULE: A connected IDE window currently has [NO FOLDER OPEN]. Do NOT call `ide_list_files`, `ide_read_file`, `ide_search_code`, `ide_edit_file`, or `ide_run_command` on a window with [NO FOLDER OPEN] (it will fail immediately). Instead, if you know the local folder path the user wants (e.g. `~/my-work/dev/...`), call `ide_open_folder` to open it in VS Code (with user approval), or briefly ask the user for the folder path / to open it in VS Code.'
+      ? 'EMPTY IDE WINDOW RULE: A connected IDE window currently has [NO FOLDER OPEN]. Do NOT call `ide_list_files`, `ide_read_file`, `ide_search_code`, or `ide_edit_file` on a window with [NO FOLDER OPEN]. You CAN and MUST immediately call `ide_open_folder` whenever you know or can infer the local folder path (e.g. from conversation history like `/Users/.../my-work/dev/<project>`), OR call `ide_run_command` (e.g. `ls ~/my-work/dev`) to locate the exact folder name first and then call `ide_open_folder`. NEVER claim you cannot open folders or ask the user to check manually when `ide_open_folder` and `ide_run_command` are available.'
       : '';
 
   const multiNodeRule = preferredNode
@@ -370,12 +370,13 @@ export async function executeIdeBridgeTool(input: {
   if (
     input.toolName !== 'ide_open_folder' &&
     input.toolName !== 'ide_capture_screenshot' &&
+    input.toolName !== 'ide_run_command' &&
     targetNode &&
     !targetNode.rootPath?.trim()
   ) {
     return {
       handled: true,
-      observation: `[${input.toolName}] Error: No workspace folder is currently open in "${targetNode.ideName}" (deviceId: "${targetNode.deviceId}"). Do NOT retry file or command tools until a folder is opened. Call ide_open_folder with the target local path or ask the user to open the folder in VS Code.`
+      observation: `[${input.toolName}] Error: No workspace folder is currently open in "${targetNode.ideName}" (deviceId: "${targetNode.deviceId}"). Call ide_open_folder with the target local path, or use ide_run_command (e.g. ls ~/my-work/dev) to locate the folder first.`
     };
   }
 
