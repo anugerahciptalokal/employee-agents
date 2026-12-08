@@ -245,12 +245,113 @@ export class WorkspaceLibraryService {
     return { rootDir, resolvedPath: boundary.resolvedPath };
   }
 
+  private collectScopedAttachments(params: {
+    root: string;
+    attachmentsDir: string;
+    safeId: string;
+    out: LibraryFileItem[];
+    referencedAttachmentPaths?: string[];
+  }): void {
+    const seen = new Set(
+      params.out.filter((f) => f.source === 'attachment').map((f) => f.relativePath)
+    );
+    const pushIfNew = (item: LibraryFileItem) => {
+      if (seen.has(item.relativePath) || params.out.length >= MAX_LIBRARY_LIST_ITEMS) return;
+      seen.add(item.relativePath);
+      params.out.push(item);
+    };
+
+    const appendFromDir = (dir: string) => {
+      if (!existsSync(dir)) return;
+      const items: LibraryFileItem[] = [];
+      collectFilesFromDir({
+        rootDir: dir,
+        source: 'attachment',
+        ownerId: params.safeId,
+        out: items,
+        maxItems: MAX_LIBRARY_LIST_ITEMS
+      });
+      for (const item of items) {
+        item.relativePath = `${params.safeId}/${item.relativePath}`;
+        pushIfNew(item);
+      }
+    };
+
+    // 1. Primary storage/attachments/<safeId>
+    appendFromDir(resolve(params.attachmentsDir, params.safeId));
+
+    // 2. Legacy <workspaceRoot>/attachments/<safeId>
+    const legacyAttachmentsRoot = resolve(params.root, 'attachments');
+    if (legacyAttachmentsRoot !== params.attachmentsDir) {
+      appendFromDir(resolve(legacyAttachmentsRoot, params.safeId));
+    }
+
+    // 3. Retroactive attachments referenced in conversation messages (e.g. legacy ide-screenshots/)
+    if (Array.isArray(params.referencedAttachmentPaths)) {
+      for (const raw of params.referencedAttachmentPaths) {
+        if (params.out.length >= MAX_LIBRARY_LIST_ITEMS) break;
+        const normalized = String(raw || '')
+          .trim()
+          .replace(/\\/g, '/')
+          .replace(/^\/+/, '')
+          .replace(/^\.data\//, '')
+          .replace(/^storage\//, '')
+          .replace(/^attachments\//, '');
+        if (!normalized || seen.has(normalized)) continue;
+
+        let resolvedAbs: string | null = null;
+        const primaryBoundary = validatePathBoundary(params.attachmentsDir, normalized);
+        if (
+          primaryBoundary.isSafe &&
+          primaryBoundary.resolvedPath !== params.attachmentsDir &&
+          existsSync(primaryBoundary.resolvedPath)
+        ) {
+          resolvedAbs = primaryBoundary.resolvedPath;
+        } else if (legacyAttachmentsRoot !== params.attachmentsDir && existsSync(legacyAttachmentsRoot)) {
+          const legacyBoundary = validatePathBoundary(legacyAttachmentsRoot, normalized);
+          if (
+            legacyBoundary.isSafe &&
+            legacyBoundary.resolvedPath !== legacyAttachmentsRoot &&
+            existsSync(legacyBoundary.resolvedPath)
+          ) {
+            resolvedAbs = legacyBoundary.resolvedPath;
+          }
+        }
+        if (!resolvedAbs) continue;
+
+        try {
+          const st = lstatSync(resolvedAbs);
+          if (st.isSymbolicLink() || !st.isFile()) continue;
+          const fileName = basename(resolvedAbs);
+          const mimeType = inferMimeType(fileName);
+          const imageFile = isImageMime(mimeType);
+          const maxBytes = imageFile ? MAX_LIBRARY_IMAGE_BYTES : MAX_LIBRARY_DOWNLOAD_BYTES;
+          pushIfNew({
+            name: fileName,
+            relativePath: normalized,
+            source: 'attachment',
+            ownerId: params.safeId,
+            sizeBytes: st.size,
+            updatedAt: Math.floor(st.mtimeMs),
+            mimeType,
+            canDownload: st.size <= maxBytes,
+            isTextPreviewable: isTextMime(mimeType),
+            isImagePreviewable: imageFile && st.size <= MAX_LIBRARY_IMAGE_BYTES
+          });
+        } catch {
+          // Ignore transient entries
+        }
+      }
+    }
+  }
+
   public listFiles(params: {
     workspaceRoot: string;
     scope: LibraryScope;
     targetId?: string;
     sourceFilter?: LibraryFileSource | 'all';
     query?: string;
+    referencedAttachmentPaths?: string[];
   }): {
     scope: LibraryScope;
     targetId?: string;
@@ -272,21 +373,14 @@ export class WorkspaceLibraryService {
         out: files,
         maxItems: MAX_LIBRARY_LIST_ITEMS
       });
-      // Include agent DM conversation attachments if present
-      const agentAttach = resolve(layout.attachmentsDir, safeId);
-      if (existsSync(agentAttach)) {
-        const beforeCount = files.length;
-        collectFilesFromDir({
-          rootDir: agentAttach,
-          source: 'attachment',
-          ownerId: safeId,
-          out: files,
-          maxItems: MAX_LIBRARY_LIST_ITEMS
-        });
-        for (let i = beforeCount; i < files.length; i++) {
-          files[i].relativePath = `${safeId}/${files[i].relativePath}`;
-        }
-      }
+      // Include agent DM conversation attachments (storage, legacy, and message-referenced)
+      this.collectScopedAttachments({
+        root,
+        attachmentsDir: layout.attachmentsDir,
+        safeId,
+        out: files,
+        referencedAttachmentPaths: params.referencedAttachmentPaths
+      });
     } else if (params.scope === 'channel') {
       const safeId = sanitizeSegment(params.targetId || '');
       const channelWs = resolve(layout.channelsDir, safeId, 'workspace');
@@ -297,21 +391,14 @@ export class WorkspaceLibraryService {
         out: files,
         maxItems: MAX_LIBRARY_LIST_ITEMS
       });
-      // Include channel conversation attachments if present
-      const convAttach = resolve(layout.attachmentsDir, safeId);
-      if (existsSync(convAttach)) {
-        const beforeCount = files.length;
-        collectFilesFromDir({
-          rootDir: convAttach,
-          source: 'attachment',
-          ownerId: safeId,
-          out: files,
-          maxItems: MAX_LIBRARY_LIST_ITEMS
-        });
-        for (let i = beforeCount; i < files.length; i++) {
-          files[i].relativePath = `${safeId}/${files[i].relativePath}`;
-        }
-      }
+      // Include channel conversation attachments (storage, legacy, and message-referenced)
+      this.collectScopedAttachments({
+        root,
+        attachmentsDir: layout.attachmentsDir,
+        safeId,
+        out: files,
+        referencedAttachmentPaths: params.referencedAttachmentPaths
+      });
     } else {
       // Workspace scope: aggregate all allowed user/agent/channel/storage files
       if (existsSync(layout.agentsDir)) {

@@ -411,9 +411,11 @@ export async function executeIdeBridgeTool(input: {
         /[^a-zA-Z0-9._-]/g,
         '_'
       );
-      const relDir = path.join('attachments', 'ide-screenshots');
+      const safeConv =
+        (input.conversationId || '').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'ide-screenshots';
+      const relDir = path.join('attachments', safeConv);
       const layout = getDataLayoutPaths(input.dataRoot);
-      const absDir = path.join(layout.attachmentsDir, 'ide-screenshots');
+      const absDir = path.join(layout.attachmentsDir, safeConv);
       fs.mkdirSync(absDir, { recursive: true });
       const buf = Buffer.from(shot.dataBase64, 'base64');
       const relativePath = path.join(relDir, safeName).replace(/\\/g, '/');

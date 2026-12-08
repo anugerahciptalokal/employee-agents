@@ -13,6 +13,7 @@ export interface LibraryRouteContext {
   workspaceRoot: string;
   globalDataDir: string;
   beforeRead?: () => Promise<void>;
+  getConversationAttachmentPaths?: (conversationId: string) => string[];
 }
 
 function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void {
@@ -71,12 +72,18 @@ export async function handleLibraryApiRequest(
       const sourceFilter = sourceParam && sourceParam !== 'all' ? parseSource(sourceParam) ?? 'all' : 'all';
       const query = parsedUrl.searchParams.get('q') || undefined;
 
+      const referencedAttachmentPaths =
+        (scope === 'agent' || scope === 'channel') && targetId && ctx.getConversationAttachmentPaths
+          ? ctx.getConversationAttachmentPaths(targetId)
+          : undefined;
+
       const result = defaultWorkspaceLibraryService.listFiles({
         workspaceRoot: ctx.workspaceRoot,
         scope,
         targetId,
         sourceFilter,
-        query
+        query,
+        referencedAttachmentPaths
       });
       sendJson(res, 200, { success: true, ...result });
       return true;

@@ -3169,7 +3169,24 @@ export class StandaloneServer {
         parsedUrl,
         workspaceRoot: activeLibDataDir,
         globalDataDir: this.dataDir,
-        beforeRead: this.extensions?.beforeLibraryRead
+        beforeRead: this.extensions?.beforeLibraryRead,
+        getConversationAttachmentPaths: (conversationId) => {
+          const msgs = db.getMessages(conversationId) || [];
+          const paths: string[] = [];
+          for (const msg of msgs) {
+            if (typeof msg.attachmentPath === 'string' && msg.attachmentPath.trim()) {
+              paths.push(msg.attachmentPath.trim());
+            }
+            if (Array.isArray(msg.attachments)) {
+              for (const att of msg.attachments) {
+                if (typeof att?.relativePath === 'string' && att.relativePath.trim()) {
+                  paths.push(att.relativePath.trim());
+                }
+              }
+            }
+          }
+          return paths;
+        }
       })
     ) {
       return;
